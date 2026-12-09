@@ -278,6 +278,17 @@ test('order audit: each order is delivered, excluded with a reason, pending or m
   assert.equal(c({}, { received: true, deliveries: { meta: 'sent', ga4: 'pending' } }).state, 'pending');
   // Statistics only: Meta is not owed this purchase.
   assert.equal(c({ consent: 'statistics' }, { received: true, deliveries: { ga4: 'sent' } }).state, 'ok');
+  // Marketing without statistics: the order says "marketing", its legs say GA4 was not owed.
+  const legs = (statisticsDenied, deliveries = { meta: 'sent' }) => ({ evidence: { Purchase: { received: true, deliveries, statisticsDenied } } });
+  const mktOnly = c({}, legs(true));
+  assert.equal(mktOnly.state, 'ok');
+  assert.equal(mktOnly.per.ga4, 'skip');
+  // Some leg allowed statistics, or carried no consent, or predates the column: GA4 is owed.
+  assert.equal(c({}, legs(false)).reason, 'GA4: nezaradené');
+  // Something was queued for GA4 after all: it is judged by its delivery.
+  assert.equal(c({}, legs(true, { meta: 'sent', ga4: 'dead' })).reason, 'GA4: nedoručené');
+  // Meta is still owed with marketing consent, whatever statistics said.
+  assert.equal(c({}, legs(true, {})).reason, 'Meta: nezaradené');
   // A GA4 fed by GTM: a purchase the thank-you page showed is GTM's to report.
   const gtm = classifyOrder({ ...base, thankyou: true }, { destinations: [{ kind: 'meta' }, { kind: 'ga4', scope: 'browserless' }], received: true, deliveries: { meta: 'sent' }, now });
   assert.equal(gtm.state, 'ok');

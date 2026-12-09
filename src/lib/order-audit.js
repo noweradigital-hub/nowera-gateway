@@ -1,4 +1,5 @@
 import { many, query } from '../db.js';
+import { DELIVERY } from '../destinations/index.js';
 
 /**
  * Proof of completeness: the shop's own list of orders, reported by the plugin a
@@ -249,6 +250,10 @@ export function classifyOrder(o, { received, deliveries = {}, evidence = null, d
       // A GA4 fed by GTM takes only what no page reported.
       if (d.kind === 'ga4' && d.scope === 'browserless' && o.thankyou) { per[key] = 'gtm'; continue; }
       const status = sent[String(d.id)] ?? sent[d.kind];
+      // The order's consent names only the strongest one, so "marketing" may come
+      // without statistics. When every leg that reached the gateway refused
+      // statistics and nothing was queued here, this destination was not owed.
+      if (!status && DELIVERY[d.kind]?.consent === 'statistics' && known[name]?.statisticsDenied === true) { per[key] = 'skip'; continue; }
       per[key] = status || 'none';
       if (status === 'sent') continue;
       if (status === 'pending' || status === 'sending') pending = true;
@@ -279,16 +284,24 @@ export async function auditRows(tenantId, days = 14) {
                   WHERE e.tenant_id = a.tenant_id
                     AND (e.event_name, e.event_id) IN (('Purchase', 'ord-' || a.order_id), ('Lead', 'book-' || a.order_id))
                   GROUP BY e.event_name, e.destination_id) x
-               GROUP BY x.event_name) y) AS delivered
+               GROUP BY x.event_name) y) AS delivered,
+            -- Per event: whether every leg that reached the gateway refused statistics
+            -- (NULL, from a leg without consent or before this was kept, counts as allowed).
+            (SELECT json_object_agg(z.event_name, z.denied) FROM (
+               SELECT r.event_name, bool_and(r.statistics IS FALSE) AS denied
+                 FROM received r
+                WHERE r.tenant_id = a.tenant_id
+                  AND (r.event_name, r.event_id) IN (('Purchase', 'ord-' || a.order_id), ('Lead', 'book-' || a.order_id))
+                GROUP BY r.event_name) z) AS statistics_denied
        FROM order_audit a
       WHERE a.tenant_id = $1 AND a.day >= (now() AT TIME ZONE 'Europe/Bratislava')::date - $2::int
       ORDER BY a.created_at DESC NULLS LAST`,
     [tenantId, days],
   );
-  return rows.map(({ arrived, delivered, ...row }) => {
+  return rows.map(({ arrived, delivered, statistics_denied: denied, ...row }) => {
     const evidence = {};
     for (const name of ['Purchase', 'Lead']) {
-      evidence[name] = { received: (arrived || []).includes(name), deliveries: delivered?.[name] || {} };
+      evidence[name] = { received: (arrived || []).includes(name), deliveries: delivered?.[name] || {}, statisticsDenied: denied?.[name] === true };
     }
     return { ...row, evidence, received: evidence.Purchase.received, deliveries: evidence.Purchase.deliveries };
   });

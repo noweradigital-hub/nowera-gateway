@@ -27,6 +27,7 @@ export function recordReceived(tenantId, event, source) {
     : null;
   rows.push([
     tenantId, event.event_name, event.event_id, source, consent,
+    event.consent ? event.consent.statistics === true : null,
     has(user.em), has(user.ph), has(user.external_id), has(ctx.fbp), has(ctx.fbc), has(ctx.ip), has(user.country),
     Number.isFinite(value) && has(props.value) ? value : null,
     typeof props.currency === 'string' ? props.currency.slice(0, 3).toUpperCase() : null,
@@ -66,7 +67,7 @@ function touch(tenantId) {
   return t;
 }
 
-const COLUMNS = 14;
+const COLUMNS = 15;
 
 export async function flushStats() {
   const batch = rows;
@@ -83,7 +84,7 @@ export async function flushStats() {
       return `(${row.map((_, j) => `$${i * COLUMNS + j + 1}`).join(', ')})`;
     });
     await query(
-      `INSERT INTO received (tenant_id, event_name, event_id, source, consent,
+      `INSERT INTO received (tenant_id, event_name, event_id, source, consent, statistics,
          has_em, has_ph, has_ext, has_fbp, has_fbc, has_ip, has_country, value, currency)
        VALUES ${values.join(', ')}`,
       params,

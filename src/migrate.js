@@ -331,6 +331,11 @@ CREATE TABLE IF NOT EXISTS admin_audit (
   target  TEXT
 );
 CREATE INDEX IF NOT EXISTS admin_audit_at_idx ON admin_audit(at DESC);
+
+-- Whether the leg allowed statistics (NULL: it carried no consent). The consent
+-- column above keeps only the strongest one, so marketing without statistics
+-- reads "marketing"; the purchase audit needs to know GA4 was not owed.
+ALTER TABLE received ADD COLUMN IF NOT EXISTS statistics BOOLEAN;
 `;
 
 const r = await pool.query(SQL);
