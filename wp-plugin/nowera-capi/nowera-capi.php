@@ -2,7 +2,7 @@
 /**
  * Plugin Name:  Nowera CAPI
  * Description:  Posiela serverové eventy z WooCommerce do Nowera Gateway (Meta CAPI + GA4) a zdieľa event_id s prehliadačovou vetvou.
- * Version:      1.3.6
+ * Version:      1.3.7
  * Author:       Nowera
  * License:      GPL-2.0-or-later
  * Requires at least: 6.0
@@ -15,7 +15,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 const NOWERA_CAPI_OPTION  = 'nowera_capi_settings';
-const NOWERA_CAPI_VERSION = '1.3.6';
+const NOWERA_CAPI_VERSION = '1.3.7';
 
 /**
  * Ed25519 public keys whose signature an update must carry. The private key
@@ -76,6 +76,7 @@ function nowera_capi_settings(): array {
 		'auto_update'    => 1,
 		'ga4_tag'        => '',
 		'forms'          => array(),
+		'contact_clicks' => 0,
 		'cpt_catalog'    => array(),
 	);
 	return wp_parse_args( get_option( NOWERA_CAPI_OPTION, array() ), $defaults );
@@ -174,6 +175,7 @@ add_action( 'admin_init', function () {
 					: 'none',
 				'consent_prefix' => preg_replace( '/[^a-zA-Z0-9_\-]/', '', $input['consent_prefix'] ?? 'cmplz_' ) ?: 'cmplz_',
 				'forms'          => nowera_capi_clean_forms( $input['forms'] ?? array() ),
+				'contact_clicks' => empty( $input['contact_clicks'] ) ? 0 : 1,
 				'cpt_catalog'    => nowera_capi_clean_cpt_catalog( $input['cpt_catalog'] ?? array() ),
 				'ga4_tag'        => preg_match( '/^G-[A-Z0-9]{4,20}$/', strtoupper( trim( (string) ( $input['ga4_tag'] ?? '' ) ) ) )
 					? strtoupper( trim( (string) $input['ga4_tag'] ) )
@@ -331,6 +333,16 @@ function nowera_capi_render_settings(): void {
 					</td>
 				</tr>
 				<tr>
+					<th scope="row">Telefón a e-mail</th>
+					<td>
+						<label>
+							<input type="checkbox" name="<?php echo esc_attr( NOWERA_CAPI_OPTION ); ?>[contact_clicks]" value="1" <?php checked( $s['contact_clicks'] ); ?>>
+							Merať kliky na odkazy <code>tel:</code> a <code>mailto:</code>
+						</label>
+						<p class="description">Klik ide do GA4 ako <code>contact_phone</code> / <code>contact_email</code> a do Mety ako ContactPhone / ContactEmail, so súhlasom návštevníka ako ostatné eventy. Telefónne číslo ani adresa sa neposielajú.</p>
+					</td>
+				</tr>
+				<tr>
 					<th scope="row">Katalóg z vlastného typu obsahu</th>
 					<td>
 						<?php
@@ -400,6 +412,11 @@ add_action( 'wp_head', function () {
 		$config[] = nowera_capi_gtag_stub( $s );
 	}
 
+	// Clicks on the site's phone and e-mail links, where the site wants them counted.
+	if ( ! empty( $s['contact_clicks'] ) ) {
+		$config[] = nowera_capi_contact_clicks_js();
+	}
+
 	// What this page is. Identical for every visitor, so it is safe in cached HTML.
 	$page = nowera_capi_page_context();
 	if ( $page ) {
@@ -444,6 +461,30 @@ add_action( 'wp_head', function () {
 		esc_attr( $s['collector_host'] )
 	);
 }, 1 );
+
+/**
+ * A click on a tel: or mailto: link, as ContactPhone / ContactEmail (GA4:
+ * contact_phone / contact_email). The page only names the event; px.js sends it
+ * under the visitor's consent like every other one, and holds it until a
+ * decision. Listens on the document in the capture phase, so links added later
+ * (popups, loaded content) count and a link's own handler cannot stop it. Before
+ * px.js has loaded, the click waits in nwr.q, which px.js reads when it starts.
+ * The number or address itself is not sent. The same for every visitor, so it
+ * is safe in cached HTML.
+ */
+function nowera_capi_contact_clicks_js(): string {
+	return '(function(w,d){if(!d.addEventListener)return;var last={};'
+		. 'd.addEventListener(\'click\',function(e){'
+		// The link itself or what is inside it (text, an icon); closest() is not everywhere.
+		. 'var a=e.target;while(a&&!(a.nodeType===1&&/^a$/i.test(a.nodeName||\'\')&&a.getAttribute(\'href\')!==null))a=a.parentNode;if(!a)return;'
+		. 'var h=String(a.getAttribute(\'href\')||\'\').replace(/^\\s+/,\'\').toLowerCase();'
+		. 'var n=h.indexOf(\'tel:\')===0?\'ContactPhone\':h.indexOf(\'mailto:\')===0?\'ContactEmail\':\'\';if(!n)return;'
+		// A double tap on the same link is one contact.
+		. 'var t=Date.now?Date.now():+new Date();if(last[h]&&3000>t-last[h])return;last[h]=t;'
+		. 'if(typeof w.nwr!==\'function\'){var q=function(){(q.q=q.q||[]).push(arguments);};w.nwr=q;}'
+		. 'w.nwr(\'track\',n,{content_category:n===\'ContactPhone\'?\'phone\':\'email\'});'
+		. '},true);})(window,document);';
+}
 
 /**
  * The Google tag, configuration only. It keeps what only a browser tag can do:
@@ -1053,8 +1094,17 @@ function nowera_capi_ga_ids(): array {
 		}
 	}
 
-	// The session cookie is named after the stream id, which we do not configure
-	// anywhere — find whichever _ga_* cookie this property set.
+	// The session cookie is named after the stream: _ga_<measurement id without
+	// "G-">. With the site's tag known, that one; a cookie another property left
+	// on the domain would put the event into a session GA4 does not have.
+	$tag = (string) ( nowera_capi_settings()['ga4_tag'] ?? '' );
+	if ( preg_match( '/^G-([A-Z0-9]{4,20})$/', $tag, $m ) && ! empty( $_COOKIE[ '_ga_' . $m[1] ] ) ) {
+		$session_id = nowera_capi_ga_session( sanitize_text_field( wp_unslash( $_COOKIE[ '_ga_' . $m[1] ] ) ) );
+		if ( null !== $session_id ) {
+			return array( 'client_id' => $client_id, 'session_id' => $session_id );
+		}
+	}
+	// Without it (or unreadable), whichever _ga_* cookie there is, as before.
 	foreach ( $_COOKIE as $name => $value ) {
 		if ( strpos( $name, '_ga_' ) !== 0 ) {
 			continue;

@@ -430,6 +430,46 @@ test('a buyer without consent at checkout is not reported after payment either',
   }
 });
 
+// ------------------------------------------------------ phone and e-mail links
+
+test('phone and e-mail clicks: off by default, opt-in names them for px.js', async () => {
+  await setConsent('faz');
+  try {
+    assert.doesNotMatch(await html('/'), /ContactPhone/, 'nothing unless the site asks');
+  } finally {
+    await setConsent('none');
+  }
+  await json('/nwr-test/set.php?consent=faz&contacts=1');
+  try {
+    const page = await html('/');
+    const config = page.match(/<script>(window\.nwrConsent=[^<]*)<\/script>/)[1];
+    assert.ok(page.indexOf('ContactPhone') < page.indexOf('/px.js'), 'listening before px.js loads');
+    assert.doesNotMatch(config, /gtag\('event'/, 'no Google call of its own: px.js decides under consent');
+
+    // Run the page's own snippet against a stand-in document.
+    let onClick = null;
+    const doc = { addEventListener: (type, fn, capture) => { if (type === 'click' && capture === true) onClick = fn; } };
+    const win = {};
+    const start = config.indexOf('(function(w,d){if(!d.addEventListener)return;var last=');
+    const snippet = config.slice(start, config.indexOf('})(window,document);', start) + '})(window,document);'.length);
+    new Function('window', 'document', snippet)(win, doc);
+    assert.ok(onClick, 'capture-phase listener on the document');
+    const link = (href) => ({ nodeType: 1, nodeName: 'A', getAttribute: (n) => (n === 'href' ? href : null) });
+    const icon = (parent) => ({ nodeType: 1, nodeName: 'svg', getAttribute: () => null, parentNode: parent });
+    onClick({ target: link('https://example.test/kontakt') });
+    onClick({ target: { nodeType: 1, nodeName: 'DIV', getAttribute: () => null, parentNode: { nodeType: 9, parentNode: null } } });
+    onClick({ target: { nodeType: 3, parentNode: icon(link(' TEL:+421 900 000 000')) } });
+    onClick({ target: link(' TEL:+421 900 000 000') }); // a double tap is one contact
+    onClick({ target: link('mailto:info@example.test') });
+    assert.deepEqual(win.nwr.q.map((args) => [...args]), [
+      ['track', 'ContactPhone', { content_category: 'phone' }],
+      ['track', 'ContactEmail', { content_category: 'email' }],
+    ], 'queued for px.js, without the number or the address');
+  } finally {
+    await setConsent('none');
+  }
+});
+
 // ---------------------------------------------------------- FAZ Cookie Manager
 
 test('FAZ: the page tells the loader to read FAZ', async () => {
@@ -1628,6 +1668,21 @@ test('the GA4 session id is read from the current GS2 cookie as well', async () 
   assert.equal(gs2.sent[0].body.ga_session_id, '1759740000');
   const gs1 = await fire('checkout', '_ga_XYZ:GS1.1.1700000500.4.1.1700000600.0.0.0');
   assert.equal(gs1.sent[0].body.ga_session_id, '1700000500');
+});
+
+test('the GA4 session comes from the site\'s own stream when another property left a cookie too', async () => {
+  await json('/nwr-test/set.php?consent=none&ga4=G-ABCD1234');
+  try {
+    const cookies = '_ga:GA1.1.123456789.1700000000,_ga_OTHER99:GS2.1.s1111111111$o1$g0$t1111111111,_ga_ABCD1234:GS2.1.s2222222222$o3$g1$t2222222299';
+    const both = await fire('checkout', cookies);
+    assert.equal(both.sent[0].body.ga_session_id, '2222222222');
+    const onlyOther = await fire('checkout', '_ga:GA1.1.123456789.1700000000,_ga_OTHER99:GS2.1.s1111111111$o1$g0$t1111111111');
+    assert.equal(onlyOther.sent[0].body.ga_session_id, '1111111111', 'without ours, whichever there is, as before');
+    const unreadable = await fire('checkout', '_ga:GA1.1.123456789.1700000000,_ga_ABCD1234:garbage,_ga_OTHER99:GS2.1.s1111111111$o1$g0$t1111111111');
+    assert.equal(unreadable.sent[0].body.ga_session_id, '1111111111', 'an unreadable own cookie does not end the search');
+  } finally {
+    await setConsent('none');
+  }
 });
 
 // ------------------------------------------- custom post type catalog
