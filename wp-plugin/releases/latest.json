@@ -1,11 +1,11 @@
 {
-  "version": "1.3.6",
-  "file": "nowera-capi-1.3.6.zip",
-  "sha256": "cdf9cfd72481e9702767977b150fee47cf9fb730fe93f66df4726dd9502724c6",
-  "signature": "oH6eRy9GJWdrEVaKYuOP4InhsqgNZ6cWbA/WsU5vKbzXhmgn01PwCG7ivhCW8N3kWvaS0JBQR5zdDN661z7pDA==",
-  "released_at": "2026-11-25T11:18:28.203Z",
+  "version": "1.3.7",
+  "file": "nowera-capi-1.3.7.zip",
+  "sha256": "cfd97b9575c807f78db2496b94829f08ecf181b8d1c7bce3941e16062faa3208",
+  "signature": "0lzH2joIhv3XC18FLoMlI0USn0tQcWyc3w+LkePbpyH4mCQHX2Lkm4vQYXS8zohfSpEGJ9UGjNzm2Sfr2TA5Bg==",
+  "released_at": "2026-12-09T17:10:02.945Z",
   "requires": "6.0",
   "requires_php": "8.0",
   "tested": null,
-  "notes": "Refundácie a storná idú do GA4 len so súhlasom, s ktorým odišiel nákup (oprava súhlasu so štatistikami)."
+  "notes": "Kliky na telefón a e-mail (voliteľné); GA4 relácia z cookie vlastného streamu."
 }
